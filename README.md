@@ -279,25 +279,41 @@ Aplikasi akan berjalan di **`http://localhost:3000`** (Express menjalankan `vite
 
 ### 5. Deploy ke Vercel
 
-Proyek ini sudah dilengkapi **Vercel Serverless Functions** di folder `api/` (`api/voice.ts` dan `api/health.ts`) serta `vercel.json` agar fitur suara karakter emosi aktif saat di-deploy ke Vercel (karena `server.ts` Express tidak otomatis berjalan di hosting statis Vercel).
+Proyek ini sudah dilengkapi **Vercel Serverless Functions** di folder `api/` (`api/voice.ts`, `api/qa.ts`, dan `api/health.ts`) serta `vercel.json` agar fitur suara karakter emosi dan Q&A privat aktif saat di-deploy ke Vercel (karena `server.ts` Express tidak otomatis berjalan di hosting statis Vercel).
 
 1. *Push* seluruh perubahan (termasuk folder `api/` dan `vercel.json`) ke repositori GitHub.
 2. Buka dashboard proyek di **Vercel → Settings → Environment Variables**.
-3. Tambahkan variabel **`GEMINI_API_KEY`** dengan API key Gemini milikmu (centang `Production`, `Preview`, dan `Development`).
-4. Lakukan **Redeploy** pada proyek Vercel agar variabel lingkungan dan fungsi `/api/voice` aktif.
-5. Verifikasi di `https://<domain-vercel-kamu>/api/health` — pastikan mengembalikan `{"ok":true,"ttsConfigured":true}`.
+3. Tambahkan variabel berikut (centang `Production`, `Preview`, dan `Development`):
+   - **`GEMINI_API_KEY`**: API key Gemini milikmu (untuk suara karakter emosi).
+   - **`GOOGLE_SHEETS_WEBHOOK_URL`**: URL Web App Google Apps Script yang terhubung ke Google Sheet pribadimu (untuk menerima pertanyaan Q&A secara privat).
+   - *(Opsional alternatif Google Form)*: `GOOGLE_FORM_RESPONSE_URL`, `GOOGLE_FORM_QUESTION_ENTRY`, `GOOGLE_FORM_AUTHOR_ENTRY`, `GOOGLE_FORM_EMOTION_ENTRY`.
+4. Lakukan **Redeploy** pada proyek Vercel agar variabel lingkungan serta fungsi `/api/voice` dan `/api/qa` aktif.
+5. Verifikasi di `https://<domain-vercel-kamu>/api/health` — pastikan mengembalikan `{"ok":true,"ttsConfigured":true,"qaConfigured":true}`.
 
 ---
 
 ## Referensi API Server
 
 ### `GET /api/health`
-Memeriksa kesehatan server dan status ketersediaan konfigurasi suara TTS.
+Memeriksa kesehatan server dan status ketersediaan konfigurasi suara TTS serta Q&A privat.
 
 ```json
 {
   "ok": true,
-  "ttsConfigured": true
+  "ttsConfigured": true,
+  "qaConfigured": true
+}
+```
+
+### `POST /api/qa`
+Meneruskan pertanyaan peserta secara privat ke Google Sheets (melalui Apps Script Web App) atau Google Form pemilik proyek. Pertanyaan tidak ditampilkan kembali ke publik.
+
+**Request Body:**
+```json
+{
+  "author": "Raka · SMAN 1 Tasikmalaya",
+  "question": "Apakah jalur SNBP bisa memilih dua prodi di UPI?",
+  "emotion": "anxiety"
 }
 ```
 

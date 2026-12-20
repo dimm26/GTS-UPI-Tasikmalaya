@@ -88,7 +88,173 @@ async function startServer() {
   app.use(express.json({ limit: '128kb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, ttsConfigured: Boolean(process.env.GEMINI_API_KEY) });
+    const hasSheetWebhook = Boolean((process.env.GOOGLE_SHEETS_WEBHOOK_URL || '').trim());
+    const hasGoogleForm = Boolean(
+      (process.env.GOOGLE_FORM_RESPONSE_URL || '').trim() &&
+        (process.env.GOOGLE_FORM_QUESTION_ENTRY || '').trim()
+    );
+    res.json({
+      ok: true,
+      ttsConfigured: Boolean(process.env.GEMINI_API_KEY),
+      qaConfigured: hasSheetWebhook || hasGoogleForm,
+    });
+  });
+
+  app.post('/api/qa', async (req, res) => {
+    const rawAuthor = typeof req.body?.author === 'string' ? req.body.author.trim() : '';
+    const rawQuestion = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    const rawEmotion =
+      typeof req.body?.emotion === 'string' ? req.body.emotion.trim().toLowerCase() : 'joy';
+
+    if (rawQuestion.length < 6) {
+      res.status(400).json({ error: 'Tulis pertanyaan minimal 6 karakter ya.' });
+      return;
+    }
+
+    if (rawQuestion.length > 1000) {
+      res.status(400).json({ error: 'Pertanyaan terlalu panjang (maksimal 1000 karakter).' });
+      return;
+    }
+
+    if (rawAuthor.length > 120) {
+      res.status(400).json({ error: 'Nama / asal sekolah terlalu panjang (maksimal 120 karakter).' });
+      return;
+    }
+
+    const author = rawAuthor || 'Peserta GTS 2027';
+    const emotion: EmotionKey =
+      rawEmotion in VOICE_PROFILES ? (rawEmotion as EmotionKey) : 'joy';
+    const submittedAt = new Date().toISOString();
+
+    const webhookUrl = (process.env.GOOGLE_SHEETS_WEBHOOK_URL || '').trim();
+    const formUrl = (process.env.GOOGLE_FORM_RESPONSE_URL || '').trim();
+    const normalizeEntry = (v: string) => {
+      const t = v.trim();
+      if (!t) return '';
+      return t.startsWith('entry.') ? t : `entry.${t}`;
+    };
+    const formQuestionEntry = normalizeEntry(process.env.GOOGLE_FORM_QUESTION_ENTRY || '');
+    const formAuthorEntry = normalizeEntry(process.env.GOOGLE_FORM_AUTHOR_ENTRY || '');
+    const formEmotionEntry = normalizeEntry(process.env.GOOGLE_FORM_EMOTION_ENTRY || '');
+
+    const hasSheetWebhook = Boolean(webhookUrl);
+    const hasGoogleForm = Boolean(formUrl && formQuestionEntry);
+
+    if (!hasSheetWebhook && !hasGoogleForm) {
+      res.status(503).json({
+        error:
+          'Tujuan Google Sheets / Google Form belum diatur di server. Tambahkan GOOGLE_SHEETS_WEBHOOK_URL di environment server.',
+      });
+      return;
+    }
+
+    const isAllowedWebhook = (urlStr: string) => {
+      try {
+        const parsed = new URL(urlStr);
+        return (
+          parsed.protocol === 'https:' &&
+          parsed.hostname === 'script.google.com' &&
+          parsed.pathname.startsWith('/macros/s/')
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    const isAllowedForm = (urlStr: string) => {
+      try {
+        const parsed = new URL(urlStr);
+        return (
+          parsed.protocol === 'https:' &&
+          parsed.hostname === 'docs.google.com' &&
+          parsed.pathname.startsWith('/forms/') &&
+          parsed.pathname.endsWith('/formResponse')
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+    try {
+      if (hasSheetWebhook) {
+        if (!isAllowedWebhook(webhookUrl)) {
+          res.status(503).json({
+            error:
+              'Format GOOGLE_SHEETS_WEBHOOK_URL tidak valid. Pastikan memakai URL Web App dari script.google.com/macros/s/...',
+          });
+          return;
+        }
+        const upstream = await fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            submittedAt,
+            author,
+            question: rawQuestion,
+            emotion,
+            source: 'GTS 2027 Website',
+          }),
+          redirect: 'follow',
+          signal: controller.signal,
+        });
+        if (!upstream.ok && (upstream.status < 200 || upstream.status >= 400)) {
+          console.error('[Q&A Sheet error]', upstream.status);
+          res.status(502).json({
+            error: 'Gagal mengirim pertanyaan ke Google Sheets panitia. Silakan coba lagi sebentar.',
+          });
+          return;
+        }
+        res.json({
+          ok: true,
+          destination: 'google_sheets',
+          message: 'Pertanyaan berhasil dikirim ke Google Sheets panitia IMT UPI.',
+        });
+        return;
+      }
+
+      if (!isAllowedForm(formUrl)) {
+        res.status(503).json({
+          error:
+            'Format GOOGLE_FORM_RESPONSE_URL tidak valid. Pastikan diakhiri /formResponse dari docs.google.com/forms/...',
+        });
+        return;
+      }
+      const params = new URLSearchParams();
+      params.set(formQuestionEntry, rawQuestion);
+      if (formAuthorEntry) params.set(formAuthorEntry, author);
+      if (formEmotionEntry) params.set(formEmotionEntry, emotion);
+
+      const upstream = await fetch(formUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString(),
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!upstream.ok && (upstream.status < 200 || upstream.status >= 400)) {
+        console.error('[Q&A Form error]', upstream.status);
+        res.status(502).json({
+          error: 'Gagal mengirim pertanyaan ke Google Form panitia. Silakan coba lagi sebentar.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        destination: 'google_form',
+        message: 'Pertanyaan berhasil dikirim ke Google Form panitia IMT UPI.',
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('[Q&A upstream error]', message);
+      res.status(502).json({
+        error: 'Koneksi ke Google Sheets / Form sedang terkendala. Silakan coba lagi beberapa saat.',
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
   });
 
   app.post('/api/voice', async (req, res) => {

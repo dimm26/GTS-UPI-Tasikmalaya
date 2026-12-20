@@ -3,11 +3,14 @@ import { motion } from 'framer-motion';
 import {
   ArrowRight,
   Building2,
+  CheckCircle2,
   ExternalLink,
+  Loader2,
+  Lock,
   Maximize2,
   MessageSquarePlus,
   Search,
-  Trash2,
+  Send,
 } from 'lucide-react';
 import {
   DECK_SLIDES,
@@ -21,7 +24,6 @@ import {
   type DeckSlide,
   type EmotionId,
   type Jenjang,
-  type QaEntry,
   type ScholarshipItem,
 } from '../data/slides';
 import {
@@ -743,58 +745,73 @@ export function ScholarshipsView({ onOpenLightbox }: SharedViewProps) {
   );
 }
 
-const QA_STORAGE_KEY = 'gts2027_imt_qa_entries_v1';
-
 export function QaView() {
-  const [entries, setEntries] = useState<QaEntry[]>(() => {
-    try {
-      const saved = window.localStorage.getItem(QA_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as QaEntry[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // Fallback to default seeded FAQs.
-    }
-    return INITIAL_QA;
-  });
-
   const [author, setAuthor] = useState('');
   const [question, setQuestion] = useState('');
   const [emotion, setEmotion] = useState<EmotionId>('joy');
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const persist = (next: QaEntry[]) => {
-    setEntries(next);
-    try {
-      window.localStorage.setItem(QA_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota errors.
-    }
-  };
-
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleanQ = question.trim();
     if (cleanQ.length < 6) {
       setFormError('Tulis pertanyaan minimal 6 karakter ya.');
+      setSuccessMsg(null);
       return;
     }
-    setFormError(null);
-    const newEntry: QaEntry = {
-      id: `user-${Date.now()}`,
-      author: author.trim() || 'Peserta GTS 2027',
-      question: cleanQ,
-      answer: 'Pertanyaanmu tersimpan di papan Q&A untuk dibahas bersama tim IMT UPI!',
-      emotion,
-    };
-    persist([newEntry, ...entries]);
-    setAuthor('');
-    setQuestion('');
-  };
+    if (cleanQ.length > 1000) {
+      setFormError('Pertanyaan maksimal 1000 karakter ya.');
+      setSuccessMsg(null);
+      return;
+    }
 
-  const handleDelete = (id: string) => {
-    persist(entries.filter((item) => item.id !== id));
+    setFormError(null);
+    setSuccessMsg(null);
+    setIsSubmitting(true);
+
+    try {
+      const res = await fetch('/api/qa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          author: author.trim(),
+          question: cleanQ,
+          emotion,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !data.ok) {
+        if (res.status === 404) {
+          setFormError(
+            'Endpoint /api/qa belum tersedia di deployment. Pastikan file terbaru (folder api/) sudah di-push dan di-redeploy.'
+          );
+        } else {
+          setFormError(
+            data.error || 'Pertanyaan belum berhasil terkirim. Silakan coba lagi sebentar.'
+          );
+        }
+        return;
+      }
+
+      setSuccessMsg(
+        data.message ||
+          'Pertanyaan berhasil terkirim! Pesanmu bersifat privat dan hanya panitia IMT UPI yang dapat melihatnya.'
+      );
+      setAuthor('');
+      setQuestion('');
+    } catch {
+      setFormError('Koneksi sedang bermasalah. Periksa internetmu lalu coba kirim ulang.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -803,10 +820,16 @@ export function QaView() {
         onSubmit={handleSubmit}
         className="lg:col-span-5 rounded-2xl bg-white/95 text-[#1b1433] p-5 shadow-md flex flex-col gap-3.5"
       >
-        <h3 className="font-display text-lg font-extrabold flex items-center gap-2">
-          <MessageSquarePlus className="w-5 h-5 text-[#1e4d8b]" />
-          Kirim Pertanyaan
-        </h3>
+        <div className="flex flex-col gap-1">
+          <h3 className="font-display text-lg font-extrabold flex items-center gap-2">
+            <MessageSquarePlus className="w-5 h-5 text-[#1e4d8b]" />
+            Kirim Pertanyaan
+          </h3>
+          <p className="text-xs font-medium text-[#1b1433]/65 flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 text-[#1e4d8b] shrink-0" />
+            Privat — hanya panitia IMT UPI yang bisa melihat pertanyaanmu.
+          </p>
+        </div>
 
         <div className="flex flex-col gap-1">
           <label htmlFor="qa-author" className="text-xs font-bold text-[#1b1433]/80">
@@ -815,10 +838,12 @@ export function QaView() {
           <input
             id="qa-author"
             type="text"
+            maxLength={120}
             value={author}
             onChange={(e) => setAuthor(e.target.value)}
             placeholder="Contoh: Raka · SMAN 1 Tasikmalaya"
-            className="px-3 py-2 rounded-xl border border-[#1b1433]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82d6]"
+            disabled={isSubmitting}
+            className="px-3 py-2 rounded-xl border border-[#1b1433]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#3b82d6] disabled:opacity-60"
           />
         </div>
 
@@ -829,10 +854,12 @@ export function QaView() {
           <textarea
             id="qa-question"
             rows={3}
+            maxLength={1000}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="Tanyakan seputar jurusan, jalur masuk 2027, kehidupan kampus, atau IMT..."
-            className="px-3 py-2 rounded-xl border border-[#1b1433]/15 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-[#3b82d6]"
+            disabled={isSubmitting}
+            className="px-3 py-2 rounded-xl border border-[#1b1433]/15 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-[#3b82d6] disabled:opacity-60"
           />
         </div>
 
@@ -844,7 +871,8 @@ export function QaView() {
             id="qa-emotion"
             value={emotion}
             onChange={(e) => setEmotion(e.target.value as EmotionId)}
-            className="px-3 py-2 rounded-xl border border-[#1b1433]/15 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82d6]"
+            disabled={isSubmitting}
+            className="px-3 py-2 rounded-xl border border-[#1b1433]/15 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#3b82d6] disabled:opacity-60"
           >
             {EMOTION_ORDER.map((eid) => (
               <option key={eid} value={eid}>
@@ -854,40 +882,52 @@ export function QaView() {
           </select>
         </div>
 
-        {formError && <p className="text-xs font-semibold text-red-600">{formError}</p>}
+        {formError && (
+          <p role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+            {formError}
+          </p>
+        )}
+
+        {successMsg && (
+          <p role="status" className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <span>{successMsg}</span>
+          </p>
+        )}
 
         <button
           type="submit"
-          className="px-4 py-2.5 rounded-xl bg-[#1e4d8b] text-white font-bold text-sm hover:bg-[#173c6d] transition-colors cursor-pointer"
+          disabled={isSubmitting}
+          className="px-4 py-2.5 rounded-xl bg-[#1e4d8b] text-white font-bold text-sm hover:bg-[#173c6d] transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
-          Kirim ke Papan Q&amp;A
+          {isSubmitting ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Mengirim...
+            </>
+          ) : (
+            <>
+              <Send className="w-4 h-4" />
+              Kirim Pertanyaan ke Panitia
+            </>
+          )}
         </button>
       </form>
 
       <div className="lg:col-span-7 flex flex-col gap-3 max-h-[380px] overflow-y-auto deck-scroll pr-1">
-        {entries.map((entry) => {
+        <p className="text-xs font-bold uppercase tracking-wider text-white/85 px-1">
+          FAQ Umum Seputar UPI &amp; IMT
+        </p>
+        {INITIAL_QA.map((entry) => {
           const meta = EMOTIONS[entry.emotion];
-          const isUserEntry = entry.id.startsWith('user-');
           return (
             <div
               key={entry.id}
               className="rounded-2xl bg-white/95 text-[#1b1433] p-4 shadow-sm flex flex-col gap-2"
             >
-              <div className="flex items-start justify-between gap-3">
-                <p className="text-xs font-bold" style={{ color: meta.deepHex }}>
-                  {entry.author} · {meta.name}
-                </p>
-                {isUserEntry && (
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(entry.id)}
-                    aria-label={`Hapus pertanyaan "${entry.question}"`}
-                    className="text-[#1b1433]/45 hover:text-red-600 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+              <p className="text-xs font-bold" style={{ color: meta.deepHex }}>
+                {entry.author} · {meta.name}
+              </p>
               <p className="font-display text-base font-bold leading-snug">
                 {entry.question}
               </p>
