@@ -1,0 +1,6 @@
+{
+  "name": "GTS 2027 · IMT UPI Inside Out Showcase",
+  "description": "Presentasi interaktif Universitas Pendidikan Indonesia dan Ikatan Mahasiswa Tasikmalaya (GTS 2027) bertema Inside Out 2 lengkap dengan navigasi morph, jadwal SNBP/UTBK 2027, dan suara karakter emosi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
