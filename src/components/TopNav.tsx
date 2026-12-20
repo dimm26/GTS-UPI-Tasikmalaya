@@ -27,7 +27,7 @@ export function TopNav({ currentSlide, onNavigateSlideId }: TopNavProps) {
           className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 group cursor-pointer"
         >
           <img
-            src="/assets/aistudio/Salinan_dari_GTS_2027_d7c06686.png"
+            src="/assets/aistudio/Salinan_dari_GTS_2027__1__d5f77119.png"
             alt="Logo GTS 2027"
             className="w-8 h-8 object-contain rounded-md"
           />
