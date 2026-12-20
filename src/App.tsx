@@ -198,7 +198,7 @@ export default function App() {
                     />
                     <span className="text-white/35" aria-hidden="true">·</span>
                     <img
-                      src="/assets/gts/logo-gts.png"
+                      src="/assets/aistudio/Salinan_dari_GTS_2027_d7c06686.png"
                       alt="Logo GTS 2027"
                       className="h-9 sm:h-10 object-contain rounded-lg"
                     />

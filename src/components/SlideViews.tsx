@@ -93,7 +93,7 @@ export function AboutImtView({ onNavigateSlideId }: SharedViewProps) {
 
         <div className="rounded-2xl bg-white/85 p-5 shadow-sm flex items-center gap-4">
           <img
-            src="/assets/gts/logo-gts.png"
+            src="/assets/aistudio/Salinan_dari_GTS_2027_d7c06686.png"
             alt="Logo GTS 2027"
             className="w-16 h-16 object-contain shrink-0"
           />
@@ -956,7 +956,7 @@ export function ThanksView({ onNavigateSlideId }: SharedViewProps) {
             className="h-10 sm:h-12 object-contain"
           />
           <img
-            src="/assets/gts/logo-gts.png"
+            src="/assets/aistudio/Salinan_dari_GTS_2027_d7c06686.png"
             alt="Logo GTS 2027"
             className="h-10 sm:h-12 object-contain rounded-lg"
           />
