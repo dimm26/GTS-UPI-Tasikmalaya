@@ -277,6 +277,16 @@ Aplikasi akan berjalan di **`http://localhost:3000`** (Express menjalankan `vite
 | `npx --yes tsx --test src/utils/deckLogic.test.ts` | Menjalankan seluruh unit test logika presentasi |
 | `npm run clean` | Membersihkan hasil build (`dist/` dan `server.js`) |
 
+### 5. Deploy ke Vercel
+
+Proyek ini sudah dilengkapi **Vercel Serverless Functions** di folder `api/` (`api/voice.ts` dan `api/health.ts`) serta `vercel.json` agar fitur suara karakter emosi aktif saat di-deploy ke Vercel (karena `server.ts` Express tidak otomatis berjalan di hosting statis Vercel).
+
+1. *Push* seluruh perubahan (termasuk folder `api/` dan `vercel.json`) ke repositori GitHub.
+2. Buka dashboard proyek di **Vercel → Settings → Environment Variables**.
+3. Tambahkan variabel **`GEMINI_API_KEY`** dengan API key Gemini milikmu (centang `Production`, `Preview`, dan `Development`).
+4. Lakukan **Redeploy** pada proyek Vercel agar variabel lingkungan dan fungsi `/api/voice` aktif.
+5. Verifikasi di `https://<domain-vercel-kamu>/api/health` — pastikan mengembalikan `{"ok":true,"ttsConfigured":true}`.
+
 ---
 
 ## Referensi API Server

@@ -116,9 +116,15 @@ export function VoiceConsole({
       if (requestIdRef.current !== reqId) return;
 
       if (!response.ok || !payload.audio) {
-        setErrorMsg(
-          payload.error || 'Suara karakter belum dapat dimuat saat ini.'
-        );
+        if (response.status === 404) {
+          setErrorMsg(
+            'Endpoint suara (/api/voice) belum aktif di server hosting. Pastikan folder api/ ikut ter-deploy.'
+          );
+        } else {
+          setErrorMsg(
+            payload.error || 'Suara karakter belum dapat dimuat saat ini.'
+          );
+        }
         setStatus('error');
         return;
       }
