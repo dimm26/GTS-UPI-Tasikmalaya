@@ -223,7 +223,7 @@ export default function App() {
                       className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#f6dc35] text-[#1b1236] font-extrabold text-sm hover:bg-[#ffe85e] transition-colors shadow-lg cursor-pointer"
                     >
                       <Play className="w-4 h-4 fill-current" />
-                      Mulai Presentasi
+                      Mulai
                     </button>
                     <button
                       type="button"
