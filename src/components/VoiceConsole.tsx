@@ -18,6 +18,77 @@ interface VoiceConsoleProps {
 
 type VoiceStatus = 'idle' | 'loading' | 'playing-ai' | 'playing-device' | 'error';
 
+// Shared across all mounted VoiceConsole instances so cached audio and the
+// browser-unlocked HTMLAudioElement survive slide transitions (App keys slides by id).
+const sharedAudioUrlCache = new Map<string, string>();
+let sharedAudioElement: HTMLAudioElement | null = null;
+const MAX_CLIENT_AUDIO_CACHE = 40;
+
+function getSharedAudio(): HTMLAudioElement {
+  if (!sharedAudioElement) {
+    sharedAudioElement = new Audio();
+  }
+  return sharedAudioElement;
+}
+
+function setSharedAudioCache(key: string, objectUrl: string) {
+  if (sharedAudioUrlCache.size >= MAX_CLIENT_AUDIO_CACHE) {
+    const oldestKey = sharedAudioUrlCache.keys().next().value;
+    if (oldestKey) {
+      const oldestUrl = sharedAudioUrlCache.get(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+      sharedAudioUrlCache.delete(oldestKey);
+    }
+  }
+  sharedAudioUrlCache.set(key, objectUrl);
+}
+
+async function fetchVoiceWithRetry(
+  body: { text: string; emotion: string; slideId: string },
+  signal: AbortSignal
+): Promise<{
+  ok: boolean;
+  status: number;
+  payload: { audio?: string; mimeType?: string; error?: string };
+}> {
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const response = await fetch('/api/voice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+    const payload = (await response.json().catch(() => ({}))) as {
+      audio?: string;
+      mimeType?: string;
+      error?: string;
+    };
+
+    const isRetryable =
+      response.status === 502 || response.status === 503 || response.status === 504;
+
+    if (response.ok || !isRetryable || attempt === maxAttempts) {
+      return { ok: response.ok, status: response.status, payload };
+    }
+
+    // Brief backoff before retrying a transient serverless cold-start/upstream hiccup.
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(resolve, 650);
+      signal.addEventListener(
+        'abort',
+        () => {
+          window.clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        },
+        { once: true }
+      );
+    });
+  }
+
+  return { ok: false, status: 502, payload: {} };
+}
+
 export function VoiceConsole({
   slide,
   autoSpeak,
@@ -29,135 +100,168 @@ export function VoiceConsole({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showTranscript, setShowTranscript] = useState(false);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const urlCacheRef = useRef<Map<string, string>>(new Map());
+  const statusRef = useRef<VoiceStatus>('idle');
   const requestIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const lastAutoSlideIdRef = useRef<string | null>(null);
+
+  const updateStatus = useCallback((next: VoiceStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
 
   const stopPlayback = useCallback(() => {
     requestIdRef.current += 1;
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    if (sharedAudioElement) {
+      sharedAudioElement.onended = null;
+      sharedAudioElement.onerror = null;
+      sharedAudioElement.pause();
+      sharedAudioElement.currentTime = 0;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
-    setStatus('idle');
-  }, []);
+    updateStatus('idle');
+  }, [updateStatus]);
 
   const playDeviceFallback = useCallback(() => {
     setErrorMsg(null);
     const ok = speakWithBrowserVoice(
       slide.voiceLine,
       slide.emotion,
-      () => setStatus('idle'),
+      () => updateStatus('idle'),
       (msg) => {
         setErrorMsg(msg);
-        setStatus('error');
+        updateStatus('error');
       }
     );
     if (ok) {
-      setStatus('playing-device');
+      updateStatus('playing-device');
       setShowTranscript(true);
     }
-  }, [slide.emotion, slide.voiceLine]);
+  }, [slide.emotion, slide.voiceLine, updateStatus]);
 
-  const playEmotionVoice = useCallback(async () => {
-    if (status === 'playing-ai' || status === 'playing-device' || status === 'loading') {
-      stopPlayback();
-      return;
-    }
+  const playEmotionVoice = useCallback(
+    async (options?: { forceStart?: boolean; fromAuto?: boolean }) => {
+      const forceStart = Boolean(options?.forceStart);
+      const fromAuto = Boolean(options?.fromAuto);
 
-    const reqId = ++requestIdRef.current;
-    setErrorMsg(null);
-    setShowTranscript(true);
-    playEmotionChime(slide.emotion);
-
-    const cacheKey = `${slide.id}::${slide.emotion}`;
-    const cachedUrl = urlCacheRef.current.get(cacheKey);
-    if (cachedUrl) {
-      if (!audioRef.current) {
-        audioRef.current = new Audio();
-      }
-      audioRef.current.src = cachedUrl;
-      audioRef.current.onended = () => setStatus('idle');
-      audioRef.current.onerror = () => {
-        setErrorMsg('Gagal memutar audio tersimpan.');
-        setStatus('error');
-      };
-      try {
-        setStatus('playing-ai');
-        await audioRef.current.play();
-      } catch {
-        setErrorMsg('Putar otomatis diblokir browser. Tekan tombol Putar sekali lagi.');
-        setStatus('error');
-      }
-      return;
-    }
-
-    setStatus('loading');
-    try {
-      const response = await fetch('/api/voice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: slide.voiceLine,
-          emotion: slide.emotion,
-          slideId: slide.id,
-        }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        audio?: string;
-        mimeType?: string;
-        error?: string;
-      };
-
-      if (requestIdRef.current !== reqId) return;
-
-      if (!response.ok || !payload.audio) {
-        if (response.status === 404) {
-          setErrorMsg(
-            'Endpoint suara (/api/voice) belum aktif di server hosting. Pastikan folder api/ ikut ter-deploy.'
-          );
-        } else {
-          setErrorMsg(
-            payload.error || 'Suara karakter belum dapat dimuat saat ini.'
-          );
-        }
-        setStatus('error');
+      if (
+        !forceStart &&
+        (statusRef.current === 'playing-ai' ||
+          statusRef.current === 'playing-device' ||
+          statusRef.current === 'loading')
+      ) {
+        stopPlayback();
         return;
       }
 
-      const objectUrl = base64ToObjectUrl(payload.audio, payload.mimeType || 'audio/wav');
-      urlCacheRef.current.set(cacheKey, objectUrl);
-
-      if (!audioRef.current) {
-        audioRef.current = new Audio();
+      if (forceStart) {
+        stopPlayback();
       }
-      audioRef.current.src = objectUrl;
-      audioRef.current.onended = () => setStatus('idle');
-      audioRef.current.onerror = () => {
-        setErrorMsg('Gagal memutar berkas audio.');
-        setStatus('error');
-      };
-      setStatus('playing-ai');
-      await audioRef.current.play();
-    } catch {
-      if (requestIdRef.current !== reqId) return;
-      setErrorMsg('Koneksi ke layanan suara terputus. Kamu bisa memakai suara perangkat.');
-      setStatus('error');
-    }
-  }, [slide.emotion, slide.id, slide.voiceLine, status, stopPlayback]);
 
-  // Stop previous slide's audio cleanly when switching slides.
+      const reqId = ++requestIdRef.current;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setErrorMsg(null);
+      setShowTranscript(true);
+      if (!fromAuto) {
+        playEmotionChime(slide.emotion);
+      }
+
+      const cacheKey = `${slide.id}::${slide.emotion}`;
+      const cachedUrl = sharedAudioUrlCache.get(cacheKey);
+      if (cachedUrl) {
+        const audio = getSharedAudio();
+        audio.src = cachedUrl;
+        audio.onended = () => updateStatus('idle');
+        audio.onerror = () => {
+          setErrorMsg('Gagal memutar audio tersimpan.');
+          updateStatus('error');
+        };
+        try {
+          updateStatus('playing-ai');
+          await audio.play();
+        } catch {
+          if (requestIdRef.current !== reqId) return;
+          setErrorMsg('Putar otomatis diblokir browser. Tekan tombol Suara sekali lagi.');
+          updateStatus('error');
+        }
+        return;
+      }
+
+      updateStatus('loading');
+      try {
+        const { ok, status: httpStatus, payload } = await fetchVoiceWithRetry(
+          {
+            text: slide.voiceLine,
+            emotion: slide.emotion,
+            slideId: slide.id,
+          },
+          controller.signal
+        );
+
+        if (requestIdRef.current !== reqId) return;
+
+        if (!ok || !payload.audio) {
+          if (httpStatus === 404) {
+            setErrorMsg(
+              'Endpoint suara (/api/voice) belum aktif di server hosting. Pastikan folder api/ ikut ter-deploy.'
+            );
+          } else {
+            setErrorMsg(payload.error || 'Suara karakter belum dapat dimuat saat ini.');
+          }
+          updateStatus('error');
+          return;
+        }
+
+        const objectUrl = base64ToObjectUrl(payload.audio, payload.mimeType || 'audio/wav');
+        setSharedAudioCache(cacheKey, objectUrl);
+
+        const audio = getSharedAudio();
+        audio.src = objectUrl;
+        audio.onended = () => updateStatus('idle');
+        audio.onerror = () => {
+          setErrorMsg('Gagal memutar berkas audio.');
+          updateStatus('error');
+        };
+        try {
+          updateStatus('playing-ai');
+          await audio.play();
+        } catch {
+          if (requestIdRef.current !== reqId) return;
+          setErrorMsg(
+            'Audio sudah siap, tetapi putar otomatis diblokir browser. Tekan tombol Suara untuk memutar.'
+          );
+          updateStatus('error');
+        }
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (requestIdRef.current !== reqId) return;
+        setErrorMsg('Koneksi ke layanan suara terputus. Kamu bisa memakai suara perangkat.');
+        updateStatus('error');
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+      }
+    },
+    [slide.emotion, slide.id, slide.voiceLine, stopPlayback, updateStatus]
+  );
+
+  // Stop previous slide's audio cleanly when switching slides and handle auto-speak.
   useEffect(() => {
     stopPlayback();
     setErrorMsg(null);
     if (autoSpeak && lastAutoSlideIdRef.current !== slide.id) {
       lastAutoSlideIdRef.current = slide.id;
       const timer = window.setTimeout(() => {
-        void playEmotionVoice();
+        void playEmotionVoice({ forceStart: true, fromAuto: true });
       }, 280);
       return () => window.clearTimeout(timer);
     }
@@ -165,22 +269,13 @@ export function VoiceConsole({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slide.id, autoSpeak]);
 
-  // Revoke object URLs on unmount to keep memory clean.
+  // Stop active playback when this VoiceConsole instance unmounts, while preserving
+  // the shared client audio cache and unlocked HTMLAudioElement across slides.
   useEffect(() => {
-    const cache = urlCacheRef.current;
     return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-      for (const url of cache.values()) {
-        URL.revokeObjectURL(url);
-      }
-      cache.clear();
+      stopPlayback();
     };
-  }, []);
+  }, [stopPlayback]);
 
   const isPlaying = status === 'playing-ai' || status === 'playing-device';
   const isLoading = status === 'loading';
